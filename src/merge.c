@@ -5,78 +5,78 @@
 #include "moments.h"
 
 /*
- * perform_merge:
- * Iteratively merges the two closest regions until the minimum fusion cost
- * exceeds the given threshold. The threshold is compared to the Ward-like
- * quadratic error increase:
+ * effectuer_fusions :
+ * Fusionne iterativement les deux regions les plus proches tant que le cout
+ * minimal ne depasse pas le seuil. Le seuil est compare a l'augmentation de
+ * l'erreur quadratique (critere de Ward) :
  *   delta = (M0i*M0j)/(M0i+M0j) * ||mu_i - mu_j||^2
- * (sum over channels). This directly measures the increase of squared error.
+ * (somme sur les canaux).
  */
-void perform_merge(RAG rag, double threshold)
+void effectuer_fusions(RAG rag, double seuil)
 {
     int b1 = -1;
     int b2 = -1;
-    double cost;
+    double cout;
 
     if (rag == NULL) return;
 
     for (;;) {
-        cost = RAG_give_closest_region(rag, &b1, &b2);
+        cout = RAG_donner_regions_proches(rag, &b1, &b2);
         if (b1 < 0 || b2 < 0) {
-            /* no more mergeable adjacent regions */
+            /* plus de regions adjacentes fusionnables */
             break;
         }
-        if (cost > threshold) {
+        if (cout > seuil) {
             break;
         }
-        RAG_merge_region(rag, b1, b2);
+        RAG_fusionner_regions(rag, b1, b2);
     }
 }
 
 /*
- * create_output_image:
- * Builds an output image where each block is filled with the mean color of
- * its root region.
+ * creer_image_sortie :
+ * Construit une image de sortie ou chaque bloc est rempli avec la couleur
+ * moyenne de sa region racine.
  */
-image create_output_image(RAG rag)
+image creer_image_sortie(RAG rag)
 {
-    image input = RAG_give_image(rag);
-    int L = image_give_largeur(input);
-    int H = image_give_hauteur(input);
-    int dim = image_give_dim(input);
-    int n = RAG_give_nb_cols(rag);
-    int m = RAG_give_nb_rows(rag);
-    image out;
+    image entree = RAG_donner_image(rag);
+    int largeur = image_give_largeur(entree);
+    int hauteur = image_give_hauteur(entree);
+    int dimension = image_give_dim(entree);
+    int n = RAG_donner_nb_colonnes(rag);
+    int m = RAG_donner_nb_lignes(rag);
+    image sortie;
     int i;
 
-    out = FAIRE_image();
-    image_initialize(out, dim, L, H);
+    sortie = FAIRE_image();
+    image_initialize(sortie, dimension, largeur, hauteur);
 
     for (i = 0; i < n * m; i++) {
-        int row = i / n;
-        int col = i % n;
-        int bw = L / n;
-        int bh = H / m;
-        int x0 = col * bw;
-        int y0 = row * bh;
-        int x1 = (col == n - 1) ? L : (col + 1) * bw;
-        int y1 = (row == m - 1) ? H : (row + 1) * bh;
-        int color[3];
+        int ligne = i / n;
+        int colonne = i % n;
+        int largeur_bloc = largeur / n;
+        int hauteur_bloc = hauteur / m;
+        int x0 = colonne * largeur_bloc;
+        int y0 = ligne * hauteur_bloc;
+        int x1 = (colonne == n - 1) ? largeur : (colonne + 1) * largeur_bloc;
+        int y1 = (ligne == m - 1) ? hauteur : (ligne + 1) * hauteur_bloc;
+        int couleur[3];
         int x, y;
 
-        RAG_give_mean_color(rag, i, color);
+        RAG_donner_couleur_moyenne(rag, i, couleur);
 
         for (y = y0; y < y1; y++) {
             for (x = x0; x < x1; x++) {
                 Point p;
-                /* image_move_to expects COORDX=column, COORDY=row */
+                /* image_move_to attend COORDX=colonne, COORDY=ligne */
                 COORDX(p) = x;
                 COORDY(p) = y;
-                image_move_to(out, &p);
-                image_ecrire_pixel(out, color);
+                image_move_to(sortie, &p);
+                image_ecrire_pixel(sortie, couleur);
             }
         }
     }
 
-    return out;
+    return sortie;
 }

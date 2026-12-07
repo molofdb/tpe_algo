@@ -6,333 +6,330 @@
 #include "RAG.h"
 #include "moments.h"
 
-static cellule cellule_create(int block, cellule next) {
+static cellule creer_cellule(int bloc, cellule suivant) {
     cellule c = (cellule)malloc(sizeof(struct cellule));
     if (c == NULL) {
-        fprintf(stderr, "malloc failed\n");
+        fprintf(stderr, "echec de malloc\n");
         exit(1);
     }
-    c->block = block;
-    c->next = next;
+    c->bloc = bloc;
+    c->suivant = suivant;
     return c;
 }
 
-static void list_free(cellule c) {
+static void liberer_liste(cellule c) {
     while (c != NULL) {
-        cellule n = c->next;
+        cellule n = c->suivant;
         free(c);
         c = n;
     }
 }
 
-/* Insert v into a sorted list (ascending) if not already present. */
-static cellule list_insert_sorted_unique(cellule head, int v) {
-    cellule prev;
-    cellule cur;
-    if (head == NULL || v < head->block) {
-        if (head != NULL && head->block == v) return head;
-        return cellule_create(v, head);
+/* Insere v dans une liste triee croissante si absent. */
+static cellule inserer_trie_unique(cellule tete, int v) {
+    cellule precedent;
+    cellule courant;
+    if (tete == NULL || v < tete->bloc) {
+        if (tete != NULL && tete->bloc == v) return tete;
+        return creer_cellule(v, tete);
     }
-    if (head->block == v) return head;
-    prev = head;
-    cur = head->next;
-    while (cur != NULL && cur->block < v) {
-        prev = cur;
-        cur = cur->next;
+    if (tete->bloc == v) return tete;
+    precedent = tete;
+    courant = tete->suivant;
+    while (courant != NULL && courant->bloc < v) {
+        precedent = courant;
+        courant = courant->suivant;
     }
-    if (cur != NULL && cur->block == v) return head;
-    prev->next = cellule_create(v, cur);
-    return head;
+    if (courant != NULL && courant->bloc == v) return tete;
+    precedent->suivant = creer_cellule(v, courant);
+    return tete;
 }
 
 /*
- * Build a sorted unique list from two lists, excluding exclude1/exclude2.
- * Resolves elements through father[] (roots) so stale entries don't pollute.
- * Consumes (frees) nodes from both lists.
+ * Construit une liste triee sans doublons a partir de deux listes,
+ * en excluant exclu1/exclu2. Resout les elements via pere[] (racines)
+ * pour eviter les entrees obsoletes. Libere les noeuds des deux listes.
  */
-static cellule merge_neighbor_lists(RAG rag, cellule a, cellule b, int exclude1, int exclude2) {
-    cellule result = NULL;
-    cellule rest = a;
-    int pass = 0;
-    /* process both lists */
-    for (pass = 0; pass < 2; pass++) {
-        rest = (pass == 0) ? a : b;
-        while (rest != NULL) {
-            cellule take = rest;
-            int v = take->block;
-            rest = rest->next;
-            /* resolve to root in case of stale entry */
-            while (rag->father[v] != v) v = rag->father[v];
-            if (v == exclude1 || v == exclude2) {
-                free(take);
+static cellule fusionner_listes_voisins(RAG rag, cellule a, cellule b, int exclu1, int exclu2) {
+    cellule resultat = NULL;
+    cellule reste = a;
+    int passage = 0;
+    for (passage = 0; passage < 2; passage++) {
+        reste = (passage == 0) ? a : b;
+        while (reste != NULL) {
+            cellule prise = reste;
+            int v = prise->bloc;
+            reste = reste->suivant;
+            /* resoudre vers la racine en cas d'entree obsolete */
+            while (rag->pere[v] != v) v = rag->pere[v];
+            if (v == exclu1 || v == exclu2) {
+                free(prise);
                 continue;
             }
-            /* insert into result sorted unique */
-            /* reuse take node? easier to just insert value and free take */
-            free(take);
-            result = list_insert_sorted_unique(result, v);
+            free(prise);
+            resultat = inserer_trie_unique(resultat, v);
         }
     }
-    return result;
+    return resultat;
 }
 
-static int find_root(RAG rag, int i) {
-    while (rag->father[i] != i) {
-        i = rag->father[i];
+static int trouver_racine(RAG rag, int i) {
+    while (rag->pere[i] != i) {
+        i = rag->pere[i];
     }
     return i;
 }
 
-RAG create_RAG(image img, int n, int m) {
+RAG creer_RAG(image img, int n, int m) {
     int nb = n * m;
     int i;
     RAG rag;
 
     rag = (RAG)malloc(sizeof(struct RAG));
     if (rag == NULL) {
-        fprintf(stderr, "malloc failed\n");
+        fprintf(stderr, "echec de malloc\n");
         exit(1);
     }
-    rag->nb_blocks = nb;
-    rag->nb_cols = n;
-    rag->nb_rows = m;
+    rag->nb_blocs = nb;
+    rag->nb_colonnes = n;
+    rag->nb_lignes = m;
     rag->img = img;
     rag->erreur_partition = 0.0L;
 
     rag->m = (moments)malloc(sizeof(struct moments) * (size_t)nb);
-    rag->father = (int *)malloc(sizeof(int) * (size_t)nb);
-    rag->neighbors = (cellule *)malloc(sizeof(cellule) * (size_t)nb);
-    if (rag->m == NULL || rag->father == NULL || rag->neighbors == NULL) {
-        fprintf(stderr, "malloc failed\n");
+    rag->pere = (int *)malloc(sizeof(int) * (size_t)nb);
+    rag->voisins = (cellule *)malloc(sizeof(cellule) * (size_t)nb);
+    if (rag->m == NULL || rag->pere == NULL || rag->voisins == NULL) {
+        fprintf(stderr, "echec de malloc\n");
         exit(1);
     }
 
     for (i = 0; i < nb; i++) {
-        int row = i / n;
-        int col = i % n;
+        int ligne = i / n;
+        int colonne = i % n;
         int M0 = 0;
         double M1[3] = {0.0, 0.0, 0.0};
         double M2[3] = {0.0, 0.0, 0.0};
-        give_moments(img, i, n, m, &M0, M1, M2);
+        calculer_moments(img, i, n, m, &M0, M1, M2);
         rag->m[i].M0 = M0;
         rag->m[i].M1[0] = M1[0]; rag->m[i].M1[1] = M1[1]; rag->m[i].M1[2] = M1[2];
         rag->m[i].M2[0] = M2[0]; rag->m[i].M2[1] = M2[1]; rag->m[i].M2[2] = M2[2];
-        rag->father[i] = i;
-        rag->neighbors[i] = NULL;
+        rag->pere[i] = i;
+        rag->voisins[i] = NULL;
 
-        /* store only neighbors with index > i (right and below) */
-        if (col < n - 1) {
-            rag->neighbors[i] = list_insert_sorted_unique(rag->neighbors[i], i + 1);
+        /* ne stocker que les voisins d'indice > i (droite et bas) */
+        if (colonne < n - 1) {
+            rag->voisins[i] = inserer_trie_unique(rag->voisins[i], i + 1);
         }
-        if (row < m - 1) {
-            rag->neighbors[i] = list_insert_sorted_unique(rag->neighbors[i], i + n);
+        if (ligne < m - 1) {
+            rag->voisins[i] = inserer_trie_unique(rag->voisins[i], i + n);
         }
     }
 
-    /* initial partition error: sum (M2 - M1^2/M0) over blocks and channels */
+    /* erreur de partition initiale : somme (M2 - M1^2/M0) sur blocs et canaux */
     for (i = 0; i < nb; i++) {
-        int k;
-        int dim = image_give_dim(img);
-        for (k = 0; k < dim; k++) {
-            double mu = (rag->m[i].M0 > 0) ? (rag->m[i].M1[k] / (double)rag->m[i].M0) : 0.0;
-            rag->erreur_partition += (long double)(rag->m[i].M2[k] - (double)rag->m[i].M0 * mu * mu);
+        int canal;
+        int dimension = image_give_dim(img);
+        for (canal = 0; canal < dimension; canal++) {
+            double moyenne = (rag->m[i].M0 > 0) ? (rag->m[i].M1[canal] / (double)rag->m[i].M0) : 0.0;
+            rag->erreur_partition += (long double)(rag->m[i].M2[canal] - (double)rag->m[i].M0 * moyenne * moyenne);
         }
     }
 
     return rag;
 }
 
-static double fusion_cost(RAG rag, int i, int j) {
-    /* cost = (M0i*M0j)/(M0i+M0j) * ||mu_i - mu_j||^2 */
+static double cout_fusion(RAG rag, int i, int j) {
+    /* cout = (M0i*M0j)/(M0i+M0j) * ||mu_i - mu_j||^2 */
     double m0i = (double)rag->m[i].M0;
     double m0j = (double)rag->m[j].M0;
-    double denom = m0i + m0j;
-    double factor;
-    double dist2 = 0.0;
-    int k;
-    int dim = image_give_dim(rag->img);
+    double denominateur = m0i + m0j;
+    double facteur;
+    double distance2 = 0.0;
+    int canal;
+    int dimension = image_give_dim(rag->img);
 
-    if (denom == 0.0) return 0.0;
-    factor = (m0i * m0j) / denom;
-    for (k = 0; k < dim; k++) {
-        double mui = rag->m[i].M1[k] / m0i;
-        double muj = rag->m[j].M1[k] / m0j;
-        double d = mui - muj;
-        dist2 += d * d;
+    if (denominateur == 0.0) return 0.0;
+    facteur = (m0i * m0j) / denominateur;
+    for (canal = 0; canal < dimension; canal++) {
+        double mu_i = rag->m[i].M1[canal] / m0i;
+        double mu_j = rag->m[j].M1[canal] / m0j;
+        double diff = mu_i - mu_j;
+        distance2 += diff * diff;
     }
-    return factor * dist2;
+    return facteur * distance2;
 }
 
-double RAG_give_closest_region(RAG rag, int *b1, int *b2) {
+double RAG_donner_regions_proches(RAG rag, int *b1, int *b2) {
     int i;
-    double best = DBL_MAX;
-    int best_i = -1;
-    int best_j = -1;
+    double meilleur = DBL_MAX;
+    int meilleur_i = -1;
+    int meilleur_j = -1;
 
-    for (i = 0; i < rag->nb_blocks; i++) {
-        cellule prev = NULL;
-        cellule cur;
+    for (i = 0; i < rag->nb_blocs; i++) {
+        cellule precedent = NULL;
+        cellule courant;
 
-        if (rag->father[i] != i) continue;
+        if (rag->pere[i] != i) continue;
 
-        cur = rag->neighbors[i];
-        while (cur != NULL) {
-            int root = find_root(rag, cur->block);
+        courant = rag->voisins[i];
+        while (courant != NULL) {
+            int racine = trouver_racine(rag, courant->bloc);
 
-            /* Replace neighbor by its father/root before cost computation (per spec). */
-            cur->block = root;
+            /* Remplacer le voisin par son pere/racine avant le calcul du cout (spec). */
+            courant->bloc = racine;
 
-            if (root == i) {
-                /* self-adjacency: remove */
-                cellule tmp = cur;
-                if (prev == NULL) {
-                    rag->neighbors[i] = cur->next;
-                    cur = rag->neighbors[i];
+            if (racine == i) {
+                /* auto-adjacence : supprimer */
+                cellule tmp = courant;
+                if (precedent == NULL) {
+                    rag->voisins[i] = courant->suivant;
+                    courant = rag->voisins[i];
                 } else {
-                    prev->next = cur->next;
-                    cur = prev->next;
+                    precedent->suivant = courant->suivant;
+                    courant = precedent->suivant;
                 }
                 free(tmp);
                 continue;
             }
 
-            /* Remove duplicate roots in this list (can appear after lazy updates). */
+            /* Supprimer les doublons de racines dans cette liste (mises a jour paresseuses). */
             {
-                cellule scan = rag->neighbors[i];
-                int seen = 0;
-                while (scan != cur) {
-                    if (scan->block == root) { seen = 1; break; }
-                    scan = scan->next;
+                cellule scan = rag->voisins[i];
+                int deja_vu = 0;
+                while (scan != courant) {
+                    if (scan->bloc == racine) { deja_vu = 1; break; }
+                    scan = scan->suivant;
                 }
-                if (seen) {
-                    cellule tmp = cur;
-                    if (prev == NULL) {
-                        rag->neighbors[i] = cur->next;
-                        cur = rag->neighbors[i];
+                if (deja_vu) {
+                    cellule tmp = courant;
+                    if (precedent == NULL) {
+                        rag->voisins[i] = courant->suivant;
+                        courant = rag->voisins[i];
                     } else {
-                        prev->next = cur->next;
-                        cur = prev->next;
+                        precedent->suivant = courant->suivant;
+                        courant = precedent->suivant;
                     }
                     free(tmp);
                     continue;
                 }
             }
 
-            /* Evaluate pair once: only when i is the smaller index to avoid double counting. */
-            if (i < root) {
-                double cost = fusion_cost(rag, i, root);
-                if (cost < best) {
-                    best = cost;
-                    best_i = i;
-                    best_j = root;
+            /* Evaluer la paire une seule fois. */
+            if (i < racine) {
+                double cout = cout_fusion(rag, i, racine);
+                if (cout < meilleur) {
+                    meilleur = cout;
+                    meilleur_i = i;
+                    meilleur_j = racine;
                 }
             } else {
-                /* root < i: evaluate here because the other side may not list i. */
-                double cost = fusion_cost(rag, root, i);
-                if (cost < best) {
-                    best = cost;
-                    best_i = root;
-                    best_j = i;
+                /* racine < i : evaluer ici car l'autre cote peut ne pas lister i. */
+                double cout = cout_fusion(rag, racine, i);
+                if (cout < meilleur) {
+                    meilleur = cout;
+                    meilleur_i = racine;
+                    meilleur_j = i;
                 }
             }
 
-            prev = cur;
-            cur = cur->next;
+            precedent = courant;
+            courant = courant->suivant;
         }
     }
 
-    if (b1) *b1 = best_i;
-    if (b2) *b2 = best_j;
-    return best;
+    if (b1) *b1 = meilleur_i;
+    if (b2) *b2 = meilleur_j;
+    return meilleur;
 }
 
-void RAG_merge_region(RAG rag, int i, int j) {
-    int k;
-    int keep, drop;
+void RAG_fusionner_regions(RAG rag, int i, int j) {
+    int canal;
+    int garder, supprimer;
     cellule li;
     cellule lj;
 
-    if (i < 0 || i >= rag->nb_blocks || j < 0 || j >= rag->nb_blocks) return;
+    if (i < 0 || i >= rag->nb_blocs || j < 0 || j >= rag->nb_blocs) return;
     if (i == j) return;
 
-    /* ensure we work on roots */
-    i = find_root(rag, i);
-    j = find_root(rag, j);
+    /* s'assurer qu'on travaille sur des racines */
+    i = trouver_racine(rag, i);
+    j = trouver_racine(rag, j);
     if (i == j) return;
 
-    /* keep the larger index as parent (matches PDF example: father[21]=22) */
-    if (i < j) { keep = j; drop = i; }
-    else { keep = i; drop = j; }
+    /* garder l'indice le plus grand comme pere (exemple du sujet : pere[21]=22) */
+    if (i < j) { garder = j; supprimer = i; }
+    else { garder = i; supprimer = j; }
 
-    /* update moments on keep */
-    rag->m[keep].M0 += rag->m[drop].M0;
-    for (k = 0; k < 3; k++) {
-        rag->m[keep].M1[k] += rag->m[drop].M1[k];
-        rag->m[keep].M2[k] += rag->m[drop].M2[k];
+    /* mettre a jour les moments sur garder */
+    rag->m[garder].M0 += rag->m[supprimer].M0;
+    for (canal = 0; canal < 3; canal++) {
+        rag->m[garder].M1[canal] += rag->m[supprimer].M1[canal];
+        rag->m[garder].M2[canal] += rag->m[supprimer].M2[canal];
     }
 
-    /* father of drop points to keep */
-    rag->father[drop] = keep;
+    /* le pere de supprimer pointe vers garder */
+    rag->pere[supprimer] = garder;
 
-    /* merge neighbor lists: N_keep = (N_keep U N_drop) - {keep, drop} */
-    li = rag->neighbors[drop];
-    lj = rag->neighbors[keep];
-    rag->neighbors[drop] = NULL;
-    rag->neighbors[keep] = merge_neighbor_lists(rag, li, lj, keep, drop);
+    /* fusionner les listes de voisins : N_garder = (N_garder U N_supprimer) - {garder, supprimer} */
+    li = rag->voisins[supprimer];
+    lj = rag->voisins[garder];
+    rag->voisins[supprimer] = NULL;
+    rag->voisins[garder] = fusionner_listes_voisins(rag, li, lj, garder, supprimer);
 }
 
-void RAG_normalize_parents(RAG rag) {
+void RAG_normaliser_parents(RAG rag) {
     int i;
-    /* Backward pass: replace parent[i] by parent[parent[i]].
-     * Because merges always set father[drop] = keep with keep > drop, a backward
-     * pass guarantees that parent[parent[i]] is already fully resolved. */
-    for (i = rag->nb_blocks - 1; i >= 0; i--) {
-        if (rag->father[i] != i) {
-            rag->father[i] = rag->father[rag->father[i]];
+    /* Parcours arriere : remplacer pere[i] par pere[pere[i]].
+     * Comme les fusions posent pere[supprimer] = garder avec garder > supprimer,
+     * pere[pere[i]] est deja resolu au moment du traitement. */
+    for (i = rag->nb_blocs - 1; i >= 0; i--) {
+        if (rag->pere[i] != i) {
+            rag->pere[i] = rag->pere[rag->pere[i]];
         }
     }
-    /* Safety pass for full compression */
-    for (i = rag->nb_blocks - 1; i >= 0; i--) {
-        while (rag->father[i] != rag->father[rag->father[i]]) {
-            rag->father[i] = rag->father[rag->father[i]];
+    /* Passe de securite pour une compression complete */
+    for (i = rag->nb_blocs - 1; i >= 0; i--) {
+        while (rag->pere[i] != rag->pere[rag->pere[i]]) {
+            rag->pere[i] = rag->pere[rag->pere[i]];
         }
     }
 }
 
-void RAG_give_mean_color(RAG rag, int k, int *color) {
-    int root;
-    int dim;
-    int c;
-    root = find_root(rag, k);
-    dim = image_give_dim(rag->img);
-    for (c = 0; c < dim; c++) {
-        double mu = 0.0;
-        if (rag->m[root].M0 > 0) {
-            mu = rag->m[root].M1[c] / (double)rag->m[root].M0;
+void RAG_donner_couleur_moyenne(RAG rag, int k, int *couleur) {
+    int racine;
+    int dimension;
+    int canal;
+    racine = trouver_racine(rag, k);
+    dimension = image_give_dim(rag->img);
+    for (canal = 0; canal < dimension; canal++) {
+        double moyenne = 0.0;
+        if (rag->m[racine].M0 > 0) {
+            moyenne = rag->m[racine].M1[canal] / (double)rag->m[racine].M0;
         }
-        if (mu < 0.0) mu = 0.0;
-        if (mu > 255.0) mu = 255.0;
-        color[c] = (int)(mu + 0.5);
+        if (moyenne < 0.0) moyenne = 0.0;
+        if (moyenne > 255.0) moyenne = 255.0;
+        couleur[canal] = (int)(moyenne + 0.5);
     }
-    for (c = dim; c < 3; c++) color[c] = 0;
+    for (canal = dimension; canal < 3; canal++) couleur[canal] = 0;
 }
 
-int RAG_give_nb_blocks(RAG rag) { return rag->nb_blocks; }
-int RAG_give_nb_cols(RAG rag) { return rag->nb_cols; }
-int RAG_give_nb_rows(RAG rag) { return rag->nb_rows; }
-image RAG_give_image(RAG rag) { return rag->img; }
-long double RAG_give_erreur_partition(RAG rag) { return rag->erreur_partition; }
+int RAG_donner_nb_blocs(RAG rag) { return rag->nb_blocs; }
+int RAG_donner_nb_colonnes(RAG rag) { return rag->nb_colonnes; }
+int RAG_donner_nb_lignes(RAG rag) { return rag->nb_lignes; }
+image RAG_donner_image(RAG rag) { return rag->img; }
+long double RAG_donner_erreur_partition(RAG rag) { return rag->erreur_partition; }
 
-void RAG_free(RAG rag) {
+void RAG_liberer(RAG rag) {
     int i;
     if (rag == NULL) return;
-    if (rag->neighbors != NULL) {
-        for (i = 0; i < rag->nb_blocks; i++) {
-            list_free(rag->neighbors[i]);
+    if (rag->voisins != NULL) {
+        for (i = 0; i < rag->nb_blocs; i++) {
+            liberer_liste(rag->voisins[i]);
         }
-        free(rag->neighbors);
+        free(rag->voisins);
     }
     free(rag->m);
-    free(rag->father);
+    free(rag->pere);
     free(rag);
 }

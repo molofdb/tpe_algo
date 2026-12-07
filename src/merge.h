@@ -3,7 +3,7 @@
 
 #include "RAG.h"
 
-void perform_merge(RAG rag, double threshold);
-image create_output_image(RAG rag);
+void effectuer_fusions(RAG rag, double seuil);
+image creer_image_sortie(RAG rag);
 
 #endif
